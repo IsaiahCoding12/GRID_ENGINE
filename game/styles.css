@@ -1,0 +1,64 @@
+body {
+    background-color: rgb(203, 248, 225);
+    cursor: url('/assets/other/cursor.png'), auto;
+}
+
+.jersey-10-regular {
+    font-family: "Jersey 10", sans-serif;
+    font-weight: 400;
+    font-style: normal;
+    margin-bottom: 5px;
+}
+
+.jersey-10-bold {
+    font-family: "Jersey 10", sans-serif;
+    font-weight: bold;
+    font-style: normal;
+}
+
+.jersey-10-italic {
+    font-family: "Jersey 10", sans-serif;
+    font-weight: 400;
+    font-style: italic;
+}
+
+.page-title {
+    font-size: 100px;
+    text-align: center;
+}
+
+.hotbar,
+.hotbar * {
+    margin-top: 0;
+    font-size: 50px;
+    text-align: center;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 30px;
+    margin-bottom: 0;
+}
+
+h1 {
+    margin-bottom: 1px;
+}
+
+#game {
+    display: flex;
+    justify-content: center;
+    margin-top: 20px;
+}
+
+#world {
+    display: grid;
+    gap: 0;
+}
+
+.cell {
+    width: 40px;
+    height: 40px;
+    background-size: cover;
+    background-position: center;
+    image-rendering: pixelated;
+}
+

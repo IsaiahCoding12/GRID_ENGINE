@@ -55,8 +55,8 @@ h1 {
 }
 
 .cell {
-    width: 40px;
-    height: 40px;
+    width: 70px;
+    height: 70px;
     background-size: cover;
     background-position: center;
     image-rendering: pixelated;

@@ -49,16 +49,7 @@ h1 {
     margin-top: 20px;
 }
 
-#world {
-    display: grid;
-    gap: 0;
-}
-
-.cell {
-    width: 70px;
-    height: 70px;
-    background-size: cover;
-    background-position: center;
+#game canvas {
     image-rendering: pixelated;
 }
 

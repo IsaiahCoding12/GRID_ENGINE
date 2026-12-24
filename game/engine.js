@@ -1,9 +1,44 @@
+// GRID_ENGINE, running on Phaser 3 (https://phaser.io)
+//
+// Phaser draws everything on one <canvas> instead of one <div> per cell,
+// and gives us image loading, animations, keyboard input, tweens and a camera.
+// The public functions are the same as before: World, setCell, setCells, spawn_player.
 
-let world = [];
-let current_world;
-let basic;
-let cells = [];
+const CELL_SIZE = 36;        // size of one grid cell in pixels (change it here only)
+const MOVE_SPEED = 180;      // ms between steps while a key is held
+const MOVE_TRANSITION = 65;  // ms the slide from one cell to the next takes
+const ANIMATION_SPEED = 110; // ms per walk frame
 
+// Phaser can't list a folder, so every block in assets/blocks/ that you want
+// to use must be named here (file name without .png).
+const BLOCKS = ['grass', 'dirt'];
+
+// The biggest the game canvas gets. Bigger worlds scroll with the camera.
+const MAX_VIEW_WIDTH = 960;
+const MAX_VIEW_HEIGHT = 640;
+
+class World {
+    // setup (optional) runs after the world is filled with its base block,
+    // so you can paint paths, rooms, etc. with setCell / setCells.
+    constructor(rows, cols, base, setup) {
+        this.rows = rows;
+        this.cols = cols;
+        this.base = base;
+        this.setup = setup;
+    }
+}
+
+const basic = new World(15, 15, 'grass', function() {
+    setCell(1, 5, 'dirt');
+});
+
+// ---- game state ----
+let scene = null;        // the running Phaser scene
+let current_world = null;
+let world = [];          // block name for each cell, same layout as before
+let tiles = [];          // the Phaser image for each cell
+
+let player = null;       // the Phaser sprite for the player
 let playerX = 0;
 let playerY = 0;
 let sword_equipped = false;
@@ -11,114 +46,59 @@ let direction = 'down';
 let health = 100;
 let damage = 10;
 
-let playerSkin = '';
-let walkFrame = 1;
+let heldKeys = [];       // last key in the list wins, like before
 let isMoving = false;
+let isSliding = false;   // true while the player is tweening between cells
+let nextMoveTime = 0;
 
-let heldKeys = [];
-let movementInterval = null;
-let animationInterval = null;
-let playerElement = null;
+// ---- world ----
 
-const CELL_SIZE = 36;
-const MOVE_SPEED = 180;
-const MOVE_TRANSITION = 65;
-const ANIMATION_SPEED = 110;
-
-const click = new Audio('assets/audio/click.mp3');
-
-class World {
-    constructor(rows, cols, base) {
-        this.rows = rows;
-        this.cols = cols;
-        this.base = base;
-    }
+function cellIndex(x, y) {
+    return current_world.cols * y + x;
 }
 
-basic = new World(15, 15, 'grass');
-
-function render_world() {
-    const worldElement = document.getElementById('world');
-
-    if (!worldElement || !current_world) return;
-
-    worldElement.innerHTML = '';
-    cells = [];
-    playerElement = null;
-
-    worldElement.style.position = 'relative';
-    worldElement.style.gridTemplateColumns =
-        `repeat(${current_world.cols}, ${CELL_SIZE}px)`;
-    worldElement.style.gridTemplateRows =
-        `repeat(${current_world.rows}, ${CELL_SIZE}px)`;
-
-    for (let i = 0; i < world.length; i++) {
-        const cell = document.createElement('div');
-
-        cell.classList.add('cell');
-        cell.style.width = `${CELL_SIZE}px`;
-        cell.style.height = `${CELL_SIZE}px`;
-        cell.style.backgroundImage =
-            `url('assets/blocks/${world[i]}.png')`;
-
-        worldElement.appendChild(cell);
-        cells.push(cell);
-    }
-
-    playerElement = document.createElement('img');
-    playerElement.classList.add('player-sprite');
-
-    playerElement.style.position = 'absolute';
-    playerElement.style.width = `${CELL_SIZE}px`;
-    playerElement.style.height = `${CELL_SIZE}px`;
-    playerElement.style.left = '0px';
-    playerElement.style.top = '0px';
-    playerElement.style.objectFit = 'contain';
-    playerElement.style.pointerEvents = 'none';
-    playerElement.style.zIndex = '10';
-    playerElement.style.transition =
-        `transform ${MOVE_TRANSITION}ms linear`;
-
-    worldElement.appendChild(playerElement);
-
-    render_player();
+function inBounds(x, y) {
+    return x >= 0 && x < current_world.cols && y >= 0 && y < current_world.rows;
 }
 
 function generate_world(tgworld) {
     current_world = tgworld;
     world = [];
+    tiles.forEach(tile => tile.destroy());
+    tiles = [];
 
-    const size = tgworld.rows * tgworld.cols;
+    for (let y = 0; y < tgworld.rows; y++) {
+        for (let x = 0; x < tgworld.cols; x++) {
+            world.push(tgworld.base);
 
-    for (let i = 0; i < size; i++) {
-        world.push(tgworld.base);
+            const tile = scene.add.image(x * CELL_SIZE, y * CELL_SIZE, tgworld.base)
+                .setOrigin(0)
+                .setDisplaySize(CELL_SIZE, CELL_SIZE);
+
+            tiles.push(tile);
+        }
     }
 
-    render_world();
+    const width = tgworld.cols * CELL_SIZE;
+    const height = tgworld.rows * CELL_SIZE;
+    scene.cameras.main.setBounds(0, 0, width, height);
 
-    if (tgworld === basic) {
-        setCell(1, 5, 'dirt');
+    if (tgworld.setup) {
+        tgworld.setup();
     }
 }
 
 function setCell(x, y, block) {
-    if (!current_world) return;
+    if (!current_world || !inBounds(x, y)) return;
 
-    if (
-        x < 0 ||
-        x >= current_world.cols ||
-        y < 0 ||
-        y >= current_world.rows
-    ) return;
-
-    const num = current_world.cols * y + x;
-
-    world[num] = block;
-
-    if (cells[num]) {
-        cells[num].style.backgroundImage =
-            `url('assets/blocks/${block}.png')`;
+    if (!scene.textures.exists(block)) {
+        console.warn(`Block "${block}" isn't loaded. Add it to BLOCKS in engine.js.`);
+        return;
     }
+
+    const num = cellIndex(x, y);
+    world[num] = block;
+    tiles[num].setTexture(block).setDisplaySize(CELL_SIZE, CELL_SIZE);
 
     console.log('set cell number ' + num + ' to ' + block + '.');
 }
@@ -131,184 +111,166 @@ function setCells(x1, y1, x2, y2, block) {
     }
 }
 
-function spawn_player(spawnx, spawny) {
-    if (!current_world) return;
+// ---- player ----
 
-    if (
-        spawnx < 0 ||
-        spawnx >= current_world.cols ||
-        spawny < 0 ||
-        spawny >= current_world.rows
-    ) return;
+function cellToPixels(cell) {
+    // sprites are positioned by their centre
+    return cell * CELL_SIZE + CELL_SIZE / 2;
+}
+
+function spawn_player(spawnx, spawny) {
+    if (!current_world || !inBounds(spawnx, spawny)) return;
 
     playerX = spawnx;
     playerY = spawny;
 
-    render_player();
+    if (!player) {
+        player = scene.add.sprite(0, 0, 'idle_front').setDepth(10);
+        scene.cameras.main.startFollow(player, true);
+    }
+
+    player.setPosition(cellToPixels(playerX), cellToPixels(playerY));
+    update_player_look();
 }
 
-function get_player_skin() {
+function update_player_look() {
+    if (!player) return;
+
     if (sword_equipped) {
-        return 'idle_sword.png';
+        player.stop().setTexture('idle_sword');
+    } else if (direction === 'up') {
+        player.stop().setTexture('idle_back');
+    } else if (isMoving) {
+        player.play('walk', true); // true = don't restart if already playing
+    } else {
+        player.stop().setTexture('idle_front');
     }
 
-    if (direction === 'up') {
-        return 'idle_back.png';
-    }
-
-    if (isMoving) {
-        return walkFrame === 1 ? 'walk1.png' : 'walk2.png';
-    }
-
-    return 'idle_front.png';
+    player.setDisplaySize(CELL_SIZE, CELL_SIZE);
+    player.setFlipX(direction === 'left');
 }
 
-function render_player() {
-    if (!playerElement || !current_world) return;
-
-    const newSkin = get_player_skin();
-
-    if (playerSkin !== newSkin) {
-        playerSkin = newSkin;
-        playerElement.src = `assets/player/${playerSkin}`;
-    }
-
-    const flip = direction === 'left' ? -1 : 1;
-
-    playerElement.style.transform =
-        `translate(${playerX * CELL_SIZE}px, ${playerY * CELL_SIZE}px) scaleX(${flip})`;
-}
-
-function get_active_key() {
-    if (heldKeys.length === 0) return null;
-
-    return heldKeys[heldKeys.length - 1];
+function key_to_direction(key) {
+    return key === 'w' ? 'up' :
+        key === 's' ? 'down' :
+        key === 'a' ? 'left' : 'right';
 }
 
 function move_player(key) {
-    if (!current_world) return;
+    direction = key_to_direction(key);
 
     let newX = playerX;
     let newY = playerY;
 
-    if (key === 'w') {
-        newY--;
-        direction = 'up';
-    } else if (key === 's') {
-        newY++;
-        direction = 'down';
-    } else if (key === 'a') {
-        newX--;
-        direction = 'left';
-    } else if (key === 'd') {
-        newX++;
-        direction = 'right';
-    }
+    if (key === 'w') newY--;
+    if (key === 's') newY++;
+    if (key === 'a') newX--;
+    if (key === 'd') newX++;
 
-    isMoving = true;
-    render_player();
+    update_player_look();
 
-    if (
-        newX < 0 ||
-        newX >= current_world.cols ||
-        newY < 0 ||
-        newY >= current_world.rows
-    ) return;
+    if (!inBounds(newX, newY)) return;
 
     playerX = newX;
     playerY = newY;
+    isSliding = true;
 
-    render_player();
+    scene.tweens.add({
+        targets: player,
+        x: cellToPixels(playerX),
+        y: cellToPixels(playerY),
+        duration: MOVE_TRANSITION,
+        onComplete: () => { isSliding = false; }
+    });
 }
 
-function update_movement() {
-    const key = get_active_key();
+// ---- input ----
 
-    if (key) {
-        move_player(key);
-    } else {
-        stop_movement();
+function setup_input() {
+    scene.input.keyboard.on('keydown', function(event) {
+        const key = event.key.toLowerCase();
+
+        if (['w', 'a', 's', 'd'].includes(key)) {
+            event.preventDefault();
+            if (heldKeys.includes(key)) return;
+
+            heldKeys.push(key);
+            isMoving = true;
+            nextMoveTime = 0; // step right away on a new key press
+        }
+
+        if (key === 'z' && !event.repeat) {
+            sword_equipped = !sword_equipped;
+            update_player_look();
+        }
+    });
+
+    scene.input.keyboard.on('keyup', function(event) {
+        const key = event.key.toLowerCase();
+        heldKeys = heldKeys.filter(heldKey => heldKey !== key);
+
+        if (heldKeys.length > 0) {
+            direction = key_to_direction(heldKeys[heldKeys.length - 1]);
+        } else {
+            isMoving = false;
+        }
+
+        update_player_look();
+    });
+
+    // let go of everything if the window loses focus
+    scene.game.events.on('blur', function() {
+        heldKeys = [];
+        isMoving = false;
+        update_player_look();
+    });
+}
+
+// ---- Phaser scene ----
+
+class WorldScene extends Phaser.Scene {
+    constructor() {
+        super('WorldScene');
+    }
+
+    preload() {
+        BLOCKS.forEach(block => this.load.image(block, `assets/blocks/${block}.png`));
+
+        ['idle_front', 'idle_back', 'idle_sword', 'walk1', 'walk2', 'attacking']
+            .forEach(name => this.load.image(name, `assets/player/${name}.png`));
+
+        this.load.audio('click', 'assets/audio/click.mp3');
+    }
+
+    create() {
+        scene = this;
+
+        this.anims.create({
+            key: 'walk',
+            frames: [{ key: 'walk1' }, { key: 'walk2' }],
+            frameRate: 1000 / ANIMATION_SPEED,
+            repeat: -1
+        });
+
+        generate_world(basic);
+        spawn_player(7, 7);
+        setup_input();
+    }
+
+    update(time) {
+        if (heldKeys.length === 0 || isSliding || time < nextMoveTime) return;
+
+        move_player(heldKeys[heldKeys.length - 1]);
+        nextMoveTime = time + MOVE_SPEED;
     }
 }
 
-function start_movement() {
-    if (movementInterval) return;
-
-    movementInterval = setInterval(update_movement, MOVE_SPEED);
-}
-
-function stop_movement() {
-    clearInterval(movementInterval);
-    movementInterval = null;
-
-    clearInterval(animationInterval);
-    animationInterval = null;
-
-    isMoving = false;
-    render_player();
-}
-
-function start_animation() {
-    if (animationInterval) return;
-
-    animationInterval = setInterval(function() {
-        if (!isMoving || sword_equipped || direction === 'up') return;
-
-        walkFrame = walkFrame === 1 ? 2 : 1;
-        render_player();
-    }, ANIMATION_SPEED);
-}
-
-document.addEventListener('keydown', function(event) {
-    const key = event.key.toLowerCase();
-
-    if (['w', 'a', 's', 'd'].includes(key)) {
-        event.preventDefault();
-
-        if (heldKeys.includes(key)) return;
-
-        heldKeys.push(key);
-
-        direction = key === 'w' ? 'up' :
-            key === 's' ? 'down' :
-            key === 'a' ? 'left' : 'right';
-
-        isMoving = true;
-        render_player();
-        start_animation();
-
-        move_player(key);
-        start_movement();
-    }
-
-    if (key === 'z' && !event.repeat) {
-        sword_equipped = !sword_equipped;
-        render_player();
-    }
+new Phaser.Game({
+    type: Phaser.AUTO,
+    parent: 'game',
+    width: Math.min(basic.cols * CELL_SIZE, MAX_VIEW_WIDTH),
+    height: Math.min(basic.rows * CELL_SIZE, MAX_VIEW_HEIGHT),
+    backgroundColor: '#000000',
+    pixelArt: true, // keeps pixels crisp, like image-rendering: pixelated
+    scene: [WorldScene]
 });
-
-document.addEventListener('keyup', function(event) {
-    const key = event.key.toLowerCase();
-
-    heldKeys = heldKeys.filter(heldKey => heldKey !== key);
-
-    const activeKey = get_active_key();
-
-    if (activeKey) {
-        direction = activeKey === 'w' ? 'up' :
-            activeKey === 's' ? 'down' :
-            activeKey === 'a' ? 'left' : 'right';
-
-        render_player();
-    } else {
-        stop_movement();
-    }
-});
-
-window.addEventListener('blur', function() {
-    heldKeys = [];
-    stop_movement();
-});
-
-generate_world(basic);
-spawn_player(7, 7);

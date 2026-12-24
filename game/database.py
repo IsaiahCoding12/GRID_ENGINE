@@ -1,1 +1,1 @@
-print("Database Opened");
+print("Database Opened")

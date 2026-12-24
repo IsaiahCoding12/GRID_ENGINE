@@ -1,25 +1,14 @@
-// GRID_ENGINE, running on Phaser 3 (https://phaser.io)
-//
-// Phaser draws everything on one <canvas> instead of one <div> per cell,
-// and gives us image loading, animations, keyboard input, tweens and a camera.
-// The public functions are the same as before: World, setCell, setCells, spawn_player.
 
-const CELL_SIZE = 36;        // size of one grid cell in pixels (change it here only)
-const MOVE_SPEED = 180;      // ms between steps while a key is held
-const MOVE_TRANSITION = 65;  // ms the slide from one cell to the next takes
-const ANIMATION_SPEED = 110; // ms per walk frame
+const CELL_SIZE = 56;
+const MOVE_TRANSITION = 127;
+const ANIMATION_SPEED = 120;
 
-// Phaser can't list a folder, so every block in assets/blocks/ that you want
-// to use must be named here (file name without .png).
 const BLOCKS = ['grass', 'dirt'];
 
-// The biggest the game canvas gets. Bigger worlds scroll with the camera.
 const MAX_VIEW_WIDTH = 960;
 const MAX_VIEW_HEIGHT = 640;
 
 class World {
-    // setup (optional) runs after the world is filled with its base block,
-    // so you can paint paths, rooms, etc. with setCell / setCells.
     constructor(rows, cols, base, setup) {
         this.rows = rows;
         this.cols = cols;
@@ -32,26 +21,23 @@ const basic = new World(15, 15, 'grass', function() {
     setCell(1, 5, 'dirt');
 });
 
-// ---- game state ----
-let scene = null;        // the running Phaser scene
+let scene = null;
 let current_world = null;
-let world = [];          // block name for each cell, same layout as before
-let tiles = [];          // the Phaser image for each cell
+let world = [];
+let tiles = [];
 
-let player = null;       // the Phaser sprite for the player
+let player = null;
 let playerX = 0;
 let playerY = 0;
 let sword_equipped = false;
 let direction = 'down';
+let facingLeft = false;
 let health = 100;
 let damage = 10;
 
-let heldKeys = [];       // last key in the list wins, like before
+let heldKeys = [];
 let isMoving = false;
-let isSliding = false;   // true while the player is tweening between cells
-let nextMoveTime = 0;
-
-// ---- world ----
+let isSliding = false;
 
 function cellIndex(x, y) {
     return current_world.cols * y + x;
@@ -64,6 +50,7 @@ function inBounds(x, y) {
 function generate_world(tgworld) {
     current_world = tgworld;
     world = [];
+
     tiles.forEach(tile => tile.destroy());
     tiles = [];
 
@@ -81,6 +68,7 @@ function generate_world(tgworld) {
 
     const width = tgworld.cols * CELL_SIZE;
     const height = tgworld.rows * CELL_SIZE;
+
     scene.cameras.main.setBounds(0, 0, width, height);
 
     if (tgworld.setup) {
@@ -97,10 +85,9 @@ function setCell(x, y, block) {
     }
 
     const num = cellIndex(x, y);
+
     world[num] = block;
     tiles[num].setTexture(block).setDisplaySize(CELL_SIZE, CELL_SIZE);
-
-    console.log('set cell number ' + num + ' to ' + block + '.');
 }
 
 function setCells(x1, y1, x2, y2, block) {
@@ -111,10 +98,7 @@ function setCells(x1, y1, x2, y2, block) {
     }
 }
 
-// ---- player ----
-
 function cellToPixels(cell) {
-    // sprites are positioned by their centre
     return cell * CELL_SIZE + CELL_SIZE / 2;
 }
 
@@ -126,7 +110,7 @@ function spawn_player(spawnx, spawny) {
 
     if (!player) {
         player = scene.add.sprite(0, 0, 'idle_front').setDepth(10);
-        scene.cameras.main.startFollow(player, true);
+        scene.cameras.main.startFollow(player, true, 0.15, 0.15);
     }
 
     player.setPosition(cellToPixels(playerX), cellToPixels(playerY));
@@ -141,13 +125,13 @@ function update_player_look() {
     } else if (direction === 'up') {
         player.stop().setTexture('idle_back');
     } else if (isMoving) {
-        player.play('walk', true); // true = don't restart if already playing
+        player.play('walk', true);
     } else {
         player.stop().setTexture('idle_front');
     }
 
     player.setDisplaySize(CELL_SIZE, CELL_SIZE);
-    player.setFlipX(direction === 'left');
+    player.setFlipX(facingLeft);
 }
 
 function key_to_direction(key) {
@@ -156,8 +140,20 @@ function key_to_direction(key) {
         key === 'a' ? 'left' : 'right';
 }
 
-function move_player(key) {
+function update_direction(key) {
     direction = key_to_direction(key);
+
+    if (key === 'a') {
+        facingLeft = true;
+    } else if (key === 'd') {
+        facingLeft = false;
+    }
+}
+
+function move_player(key) {
+    if (isSliding || !player) return;
+
+    update_direction(key);
 
     let newX = playerX;
     let newY = playerY;
@@ -180,11 +176,12 @@ function move_player(key) {
         x: cellToPixels(playerX),
         y: cellToPixels(playerY),
         duration: MOVE_TRANSITION,
-        onComplete: () => { isSliding = false; }
+        ease: 'Linear',
+        onComplete: () => {
+            isSliding = false;
+        }
     });
 }
-
-// ---- input ----
 
 function setup_input() {
     scene.input.keyboard.on('keydown', function(event) {
@@ -192,11 +189,13 @@ function setup_input() {
 
         if (['w', 'a', 's', 'd'].includes(key)) {
             event.preventDefault();
+
             if (heldKeys.includes(key)) return;
 
             heldKeys.push(key);
             isMoving = true;
-            nextMoveTime = 0; // step right away on a new key press
+            update_direction(key);
+            update_player_look();
         }
 
         if (key === 'z' && !event.repeat) {
@@ -207,10 +206,13 @@ function setup_input() {
 
     scene.input.keyboard.on('keyup', function(event) {
         const key = event.key.toLowerCase();
+
         heldKeys = heldKeys.filter(heldKey => heldKey !== key);
 
         if (heldKeys.length > 0) {
-            direction = key_to_direction(heldKeys[heldKeys.length - 1]);
+            const lastKey = heldKeys[heldKeys.length - 1];
+            update_direction(lastKey);
+            isMoving = true;
         } else {
             isMoving = false;
         }
@@ -218,15 +220,12 @@ function setup_input() {
         update_player_look();
     });
 
-    // let go of everything if the window loses focus
     scene.game.events.on('blur', function() {
         heldKeys = [];
         isMoving = false;
         update_player_look();
     });
 }
-
-// ---- Phaser scene ----
 
 class WorldScene extends Phaser.Scene {
     constructor() {
@@ -247,7 +246,10 @@ class WorldScene extends Phaser.Scene {
 
         this.anims.create({
             key: 'walk',
-            frames: [{ key: 'walk1' }, { key: 'walk2' }],
+            frames: [
+                { key: 'walk1' },
+                { key: 'walk2' }
+            ],
             frameRate: 1000 / ANIMATION_SPEED,
             repeat: -1
         });
@@ -257,11 +259,10 @@ class WorldScene extends Phaser.Scene {
         setup_input();
     }
 
-    update(time) {
-        if (heldKeys.length === 0 || isSliding || time < nextMoveTime) return;
+    update() {
+        if (heldKeys.length === 0 || isSliding) return;
 
         move_player(heldKeys[heldKeys.length - 1]);
-        nextMoveTime = time + MOVE_SPEED;
     }
 }
 
@@ -271,6 +272,6 @@ new Phaser.Game({
     width: Math.min(basic.cols * CELL_SIZE, MAX_VIEW_WIDTH),
     height: Math.min(basic.rows * CELL_SIZE, MAX_VIEW_HEIGHT),
     backgroundColor: '#000000',
-    pixelArt: true, // keeps pixels crisp, like image-rendering: pixelated
+    pixelArt: true,
     scene: [WorldScene]
 });
